@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<catalog>
+  <offers>
+    <offer id="FOX-X1">
+      <name>Навушники Foxxi X1</name>
+      <description>Бездротові навушники з шумозаглушенням.</description>
+      <price>2499</price>
+      <picture>https://example.com/image1.jpg</picture>
+      <vendor>Foxxi</vendor>
+      <category>Аудіо</category>
+      <url>https://example.com/product-1</url>
+      <param name="Колір">Чорний</param>
+      <param name="Підключення">Bluetooth</param>
+    </offer>
+    <offer id="HB-100">
+      <name>Кавомолка Home Brew</name>
+      <description>Електрична кавомолка для домашнього використання.</description>
+      <price>1899</price>
+      <picture>https://example.com/image2.jpg</picture>
+      <vendor>Home Brew</vendor>
+      <category>Кухня</category>
+      <param name="Потужність">180 Вт</param>
+    </offer>
+  </offers>
+</catalog>

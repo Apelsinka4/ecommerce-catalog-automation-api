@@ -1,0 +1,16 @@
+{
+    "client_id": "foxxi_001",
+    "shop_name": "Foxxi Shop",
+    "company_name": "Foxxi LLC",
+    "google_sheet_id": "YOUR_GOOGLE_SHEET_ID_HERE",
+    "sheet_name_import": "Import",
+    "sheet_name_export": "Export",
+    "github_token": "YOUR_GITHUB_TOKEN_HERE",
+    "github_repo": "username/repo_name",
+    "default_currency": "UAH",
+    "source_mode": "hybrid",
+    "feed_filename": "feed.xml",
+    "database_path": "data/automation.db",
+    "import_source": "google_sheets",
+    "import_path": ""
+}
