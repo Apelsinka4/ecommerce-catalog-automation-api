@@ -8,3 +8,5 @@ PyGithub
 python-dotenv
 fastapi
 uvicorn
+pytest
+httpx

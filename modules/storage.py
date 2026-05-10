@@ -25,10 +25,13 @@ def _initialize_schema(connection: sqlite3.Connection) -> None:
             google_sheet_id TEXT NOT NULL,
             sheet_name_import TEXT NOT NULL,
             sheet_name_export TEXT NOT NULL,
+            github_token TEXT NOT NULL DEFAULT '',
             github_repo TEXT NOT NULL,
             source_mode TEXT NOT NULL,
             default_currency TEXT NOT NULL,
             feed_filename TEXT NOT NULL,
+            import_source TEXT NOT NULL DEFAULT 'google_sheets',
+            import_path TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
@@ -43,6 +46,20 @@ def _initialize_schema(connection: sqlite3.Connection) -> None:
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             finished_at TEXT,
             FOREIGN KEY (client_id) REFERENCES clients(client_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS pipeline_jobs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            client_id TEXT NOT NULL,
+            status TEXT NOT NULL,
+            run_id INTEGER,
+            summary_json TEXT NOT NULL DEFAULT '{}',
+            error_message TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            started_at TEXT,
+            finished_at TEXT,
+            FOREIGN KEY (client_id) REFERENCES clients(client_id),
+            FOREIGN KEY (run_id) REFERENCES pipeline_runs(id)
         );
 
         CREATE TABLE IF NOT EXISTS products (
@@ -79,6 +96,9 @@ def _initialize_schema(connection: sqlite3.Connection) -> None:
         );
         """
     )
+    _ensure_column(connection, "clients", "github_token", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(connection, "clients", "import_source", "TEXT NOT NULL DEFAULT 'google_sheets'")
+    _ensure_column(connection, "clients", "import_path", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(connection, "products", "review_status", "TEXT NOT NULL DEFAULT 'pending'")
     _ensure_column(connection, "products", "review_note", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(connection, "products", "reviewed_by", "TEXT NOT NULL DEFAULT ''")

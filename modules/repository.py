@@ -21,19 +21,22 @@ class AutomationRepository:
                 """
                 INSERT INTO clients (
                     client_id, shop_name, company_name, google_sheet_id, sheet_name_import,
-                    sheet_name_export, github_repo, source_mode, default_currency, feed_filename,
-                    updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                    sheet_name_export, github_token, github_repo, source_mode, default_currency,
+                    feed_filename, import_source, import_path, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                 ON CONFLICT(client_id) DO UPDATE SET
                     shop_name=excluded.shop_name,
                     company_name=excluded.company_name,
                     google_sheet_id=excluded.google_sheet_id,
                     sheet_name_import=excluded.sheet_name_import,
                     sheet_name_export=excluded.sheet_name_export,
+                    github_token=excluded.github_token,
                     github_repo=excluded.github_repo,
                     source_mode=excluded.source_mode,
                     default_currency=excluded.default_currency,
                     feed_filename=excluded.feed_filename,
+                    import_source=excluded.import_source,
+                    import_path=excluded.import_path,
                     updated_at=CURRENT_TIMESTAMP
                 """,
                 (
@@ -43,13 +46,44 @@ class AutomationRepository:
                     config.google_sheet_id,
                     config.sheet_name_import,
                     config.sheet_name_export,
+                    config.github_token,
                     config.github_repo,
                     config.source_mode,
                     config.default_currency,
                     config.feed_filename,
+                    config.import_source,
+                    config.import_path,
                 ),
             )
             connection.commit()
+
+    def upsert_client_from_payload(self, payload: dict) -> dict:
+        existing_config = self.get_client_config(str(payload["client_id"]))
+        github_token = str(payload.get("github_token", ""))
+        if not github_token and existing_config is not None:
+            github_token = existing_config.github_token
+
+        config = ClientConfig(
+            client_id=str(payload["client_id"]),
+            shop_name=str(payload.get("shop_name", "")),
+            company_name=str(payload.get("company_name", "")),
+            google_sheet_id=str(payload.get("google_sheet_id", "")),
+            sheet_name_import=str(payload.get("sheet_name_import", "Import")),
+            sheet_name_export=str(payload.get("sheet_name_export", "Export")),
+            github_token=github_token,
+            github_repo=str(payload.get("github_repo", "")),
+            default_currency=str(payload.get("default_currency", "UAH")),
+            source_mode=str(payload.get("source_mode", "hybrid")),
+            feed_filename=str(payload.get("feed_filename", "feed.xml")),
+            database_path=self.database_path,
+            import_source=str(payload.get("import_source", "google_sheets")),
+            import_path=str(payload.get("import_path", "")),
+        )
+        self.save_client(config)
+        client = self.get_client(config.client_id)
+        if client is None:
+            raise RuntimeError("Client was not saved")
+        return client
 
     def create_pipeline_run(self, client_id: str) -> PipelineRun:
         with self._connect() as connection:
@@ -127,9 +161,110 @@ class AutomationRepository:
     def list_clients(self) -> list[dict]:
         with self._connect() as connection:
             rows = connection.execute(
-                "SELECT client_id, shop_name, company_name, source_mode, default_currency, feed_filename FROM clients ORDER BY client_id"
+                """
+                SELECT client_id, shop_name, company_name, google_sheet_id, sheet_name_import,
+                       sheet_name_export, github_repo, source_mode, default_currency,
+                       feed_filename, import_source, import_path, created_at, updated_at
+                FROM clients
+                ORDER BY client_id
+                """
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def get_client(self, client_id: str) -> dict | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT client_id, shop_name, company_name, google_sheet_id, sheet_name_import,
+                       sheet_name_export, github_repo, source_mode, default_currency,
+                       feed_filename, import_source, import_path, created_at, updated_at
+                FROM clients
+                WHERE client_id = ?
+                """,
+                (client_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def get_client_config(self, client_id: str) -> ClientConfig | None:
+        with self._connect() as connection:
+            row = connection.execute("SELECT * FROM clients WHERE client_id = ?", (client_id,)).fetchone()
+        if row is None:
+            return None
+        return ClientConfig(
+            client_id=row["client_id"],
+            shop_name=row["shop_name"],
+            company_name=row["company_name"],
+            google_sheet_id=row["google_sheet_id"],
+            sheet_name_import=row["sheet_name_import"],
+            sheet_name_export=row["sheet_name_export"],
+            github_token=row["github_token"],
+            github_repo=row["github_repo"],
+            default_currency=row["default_currency"],
+            source_mode=row["source_mode"],
+            feed_filename=row["feed_filename"],
+            database_path=self.database_path,
+            import_source=row["import_source"],
+            import_path=row["import_path"],
+        )
+
+    def create_pipeline_job(self, client_id: str) -> dict:
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "INSERT INTO pipeline_jobs (client_id, status) VALUES (?, ?)",
+                (client_id, "queued"),
+            )
+            connection.commit()
+            job_id = int(cursor.lastrowid)
+        job = self.get_pipeline_job(job_id)
+        if job is None:
+            raise RuntimeError("Pipeline job was not created")
+        return job
+
+    def start_pipeline_job(self, job_id: int) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE pipeline_jobs SET status = ?, started_at = CURRENT_TIMESTAMP WHERE id = ?",
+                ("running", job_id),
+            )
+            connection.commit()
+
+    def finish_pipeline_job(self, job_id: int, status: str, summary: dict | None = None, error_message: str = "") -> None:
+        summary = summary or {}
+        with self._connect() as connection:
+            connection.execute(
+                """
+                UPDATE pipeline_jobs
+                SET status = ?, run_id = ?, summary_json = ?, error_message = ?, finished_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (
+                    status,
+                    summary.get("run_id"),
+                    json.dumps(summary, ensure_ascii=False),
+                    error_message,
+                    job_id,
+                ),
+            )
+            connection.commit()
+
+    def get_pipeline_job(self, job_id: int) -> dict | None:
+        with self._connect() as connection:
+            row = connection.execute("SELECT * FROM pipeline_jobs WHERE id = ?", (job_id,)).fetchone()
+        if row is None:
+            return None
+        return self._job_row(row)
+
+    def list_pipeline_jobs(self, client_id: str | None = None, limit: int = 50) -> list[dict]:
+        query = "SELECT * FROM pipeline_jobs WHERE 1=1"
+        params: list[object] = []
+        if client_id:
+            query += " AND client_id = ?"
+            params.append(client_id)
+        query += " ORDER BY id DESC LIMIT ?"
+        params.append(limit)
+        with self._connect() as connection:
+            rows = connection.execute(query, params).fetchall()
+        return [self._job_row(row) for row in rows]
 
     def list_products(self, client_id: str | None = None, status: str | None = None, limit: int = 100) -> list[dict]:
         query = """
@@ -409,3 +544,8 @@ class AutomationRepository:
             reviewed_at=row["reviewed_at"],
             errors=errors,
         )
+
+    def _job_row(self, row: sqlite3.Row) -> dict:
+        data = dict(row)
+        data["summary"] = json.loads(data.pop("summary_json") or "{}")
+        return data

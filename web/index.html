@@ -3,19 +3,21 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AUTOMATION Admin</title>
+  <title>Catalog Automation Admin</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
   <div class="shell">
     <aside class="sidebar">
       <div>
-        <p class="eyebrow">AUTOMATION</p>
-        <h1>Admin Panel</h1>
-        <p class="subtle">Catalog processing, review, and manual product editing.</p>
+        <p class="eyebrow">Catalog Automation</p>
+        <h1>SaaS Admin</h1>
+        <p class="subtle">Projects, pipeline jobs, review, and publishable catalog outputs.</p>
       </div>
       <nav class="nav">
         <button class="nav-btn active" data-view="dashboard">Dashboard</button>
+        <button class="nav-btn" data-view="clients">Projects</button>
+        <button class="nav-btn" data-view="jobs">Jobs</button>
         <button class="nav-btn" data-view="products">Products</button>
         <button class="nav-btn" data-view="review">Review Queue</button>
         <button class="nav-btn" data-view="create">Create Product</button>
@@ -29,6 +31,9 @@
           <p class="subtle" id="view-subtitle">Catalog processing overview</p>
         </div>
         <div class="actions">
+          <select id="client-select" title="Active project"></select>
+          <input id="api-key" type="password" placeholder="API key">
+          <button id="save-api-key" class="secondary">Save Key</button>
           <button id="refresh-all" class="secondary">Refresh</button>
           <button id="run-pipeline" class="primary">Run Pipeline</button>
         </div>
@@ -47,8 +52,8 @@
             <strong id="stat-review">0</strong>
           </article>
           <article class="stat-card">
-            <span class="stat-label">Runs</span>
-            <strong id="stat-runs">0</strong>
+            <span class="stat-label">Jobs</span>
+            <strong id="stat-jobs">0</strong>
           </article>
           <article class="stat-card">
             <span class="stat-label">Publishable</span>
@@ -57,9 +62,55 @@
         </div>
         <div class="panel">
           <div class="panel-header">
-            <h3>Latest Runs</h3>
+            <h3>Latest Jobs</h3>
           </div>
-          <div id="runs-table" class="table-wrap"></div>
+          <div id="dashboard-jobs-table" class="table-wrap"></div>
+        </div>
+      </section>
+
+      <section id="clients-view" class="view">
+        <div class="panel form-panel">
+          <div class="panel-header">
+            <h3>Project Settings</h3>
+          </div>
+          <form id="client-form" class="grid-form">
+            <label>Client ID<input name="client_id" required></label>
+            <label>Shop Name<input name="shop_name" required></label>
+            <label>Company Name<input name="company_name" required></label>
+            <label>Google Sheet ID<input name="google_sheet_id"></label>
+            <label>Import Tab<input name="sheet_name_import" value="Import"></label>
+            <label>Export Tab<input name="sheet_name_export" value="Export"></label>
+            <label>GitHub Repo<input name="github_repo" placeholder="owner/repo"></label>
+            <label>GitHub Token<input name="github_token" type="password" placeholder="Stored locally in SQLite"></label>
+            <label>Currency<input name="default_currency" value="UAH"></label>
+            <label>Feed Filename<input name="feed_filename" value="feed.xml"></label>
+            <label>Import Source
+              <select name="import_source">
+                <option value="google_sheets">google_sheets</option>
+                <option value="csv">csv</option>
+                <option value="xml">xml</option>
+              </select>
+            </label>
+            <label>Import Path<input name="import_path" placeholder="imports/sample_products.csv"></label>
+            <div class="full form-actions">
+              <button type="submit" class="primary">Save Project</button>
+            </div>
+          </form>
+        </div>
+        <div class="panel">
+          <div class="panel-header">
+            <h3>Projects</h3>
+          </div>
+          <div id="clients-table" class="table-wrap"></div>
+        </div>
+      </section>
+
+      <section id="jobs-view" class="view">
+        <div class="panel">
+          <div class="panel-header">
+            <h3>Pipeline Jobs</h3>
+          </div>
+          <div id="jobs-table" class="table-wrap"></div>
         </div>
       </section>
 

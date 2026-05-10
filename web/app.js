@@ -1,12 +1,16 @@
 const state = {
+  clients: [],
   products: [],
   reviewQueue: [],
-  runs: [],
+  jobs: [],
   currentProduct: null,
+  selectedClientId: "",
 };
 
 const viewMeta = {
   dashboard: ["Dashboard", "Catalog processing overview"],
+  clients: ["Projects", "Client-level catalog configuration"],
+  jobs: ["Jobs", "Background pipeline execution"],
   products: ["Products", "Full product catalog"],
   review: ["Review Queue", "Generated content moderation"],
   create: ["Create Product", "Manual product creation"],
@@ -14,6 +18,7 @@ const viewMeta = {
 };
 
 document.addEventListener("DOMContentLoaded", () => {
+  document.getElementById("api-key").value = localStorage.getItem("admin_api_key") || "dev-admin-key";
   bindNavigation();
   bindActions();
   loadDashboard();
@@ -25,6 +30,8 @@ function bindNavigation() {
       document.querySelectorAll(".nav-btn").forEach((item) => item.classList.remove("active"));
       button.classList.add("active");
       openView(button.dataset.view);
+      if (button.dataset.view === "clients") loadClients();
+      if (button.dataset.view === "jobs") loadJobs();
       if (button.dataset.view === "products") loadProducts();
       if (button.dataset.view === "review") loadReviewQueue();
     });
@@ -32,8 +39,11 @@ function bindNavigation() {
 }
 
 function bindActions() {
+  document.getElementById("save-api-key").addEventListener("click", saveApiKey);
   document.getElementById("refresh-all").addEventListener("click", loadDashboard);
   document.getElementById("run-pipeline").addEventListener("click", runPipeline);
+  document.getElementById("client-select").addEventListener("change", selectClient);
+  document.getElementById("client-form").addEventListener("submit", saveClient);
   document.getElementById("review-filter").addEventListener("change", loadReviewQueue);
   document.getElementById("product-search").addEventListener("input", renderProductsTable);
   document.getElementById("product-status-filter").addEventListener("change", renderProductsTable);
@@ -48,48 +58,114 @@ function bindActions() {
 
 async function loadDashboard() {
   openView("dashboard");
-  const [products, reviewQueue, runs, publishable] = await Promise.all([
-    api("/products"),
-    api("/review-queue"),
-    api("/runs"),
-    api("/catalog/publishable"),
+  await ensureClients();
+  const query = clientQuery();
+  const [products, reviewQueue, jobs, publishable] = await Promise.all([
+    api(`/products${query}`),
+    api(`/review-queue${query}`),
+    api(`/jobs${query}`),
+    api(`/catalog/publishable${query}`),
   ]);
   state.products = products;
   state.reviewQueue = reviewQueue;
-  state.runs = runs;
+  state.jobs = jobs;
   document.getElementById("stat-products").textContent = products.length;
   document.getElementById("stat-review").textContent = reviewQueue.length;
-  document.getElementById("stat-runs").textContent = runs.length;
+  document.getElementById("stat-jobs").textContent = jobs.length;
   document.getElementById("stat-publishable").textContent = publishable.publishable_count;
-  renderRunsTable();
+  renderJobsTable("dashboard-jobs-table", jobs.slice(0, 10));
+}
+
+async function ensureClients() {
+  if (!state.clients.length) {
+    await loadClients({ stayOnView: true });
+  }
+}
+
+async function loadClients(options = {}) {
+  state.clients = await api("/clients");
+  if (!state.selectedClientId && state.clients.length) {
+    state.selectedClientId = state.clients[0].client_id;
+  }
+  renderClientSelect();
+  renderClientsTable();
+  fillClientForm(state.clients.find((client) => client.client_id === state.selectedClientId) || state.clients[0]);
+  if (!options.stayOnView) openView("clients");
+}
+
+async function loadJobs() {
+  await ensureClients();
+  state.jobs = await api(`/jobs${clientQuery()}`);
+  renderJobsTable("jobs-table", state.jobs);
 }
 
 async function loadProducts() {
-  state.products = await api("/products");
+  await ensureClients();
+  state.products = await api(`/products${clientQuery()}`);
   renderProductsTable();
 }
 
 async function loadReviewQueue() {
+  await ensureClients();
   const filter = document.getElementById("review-filter").value;
-  state.reviewQueue = await api(`/review-queue?review_status=${encodeURIComponent(filter)}`);
+  const separator = clientQuery() ? "&" : "?";
+  state.reviewQueue = await api(`${`/review-queue${clientQuery()}`}${separator}review_status=${encodeURIComponent(filter)}`);
   renderReviewTable();
 }
 
-function renderRunsTable() {
-  const rows = state.runs.map((run) => `
+function renderClientSelect() {
+  const select = document.getElementById("client-select");
+  select.innerHTML = state.clients.map((client) => `
+    <option value="${escapeHtml(client.client_id)}">${escapeHtml(client.shop_name || client.client_id)}</option>
+  `).join("");
+  select.value = state.selectedClientId;
+}
+
+function renderClientsTable() {
+  const rows = state.clients.map((client) => `
     <tr>
-      <td>${run.id}</td>
-      <td><span class="pill">${run.status}</span></td>
-      <td>${run.total_products}</td>
-      <td>${run.generated_products}</td>
-      <td>${escapeHtml(run.created_at || "")}</td>
+      <td>${escapeHtml(client.client_id)}</td>
+      <td>${escapeHtml(client.shop_name)}</td>
+      <td>${escapeHtml(client.import_source)}</td>
+      <td>${escapeHtml(client.github_repo || "")}</td>
+      <td>${escapeHtml(client.feed_filename)}</td>
+      <td class="row-actions"><button class="secondary" data-client="${client.client_id}">Edit</button></td>
     </tr>
   `).join("");
 
-  document.getElementById("runs-table").innerHTML = `
+  document.getElementById("clients-table").innerHTML = `
     <table>
-      <thead><tr><th>ID</th><th>Status</th><th>Total</th><th>Generated</th><th>Created</th></tr></thead>
-      <tbody>${rows || `<tr><td colspan="5">No runs yet</td></tr>`}</tbody>
+      <thead><tr><th>ID</th><th>Shop</th><th>Import</th><th>GitHub Repo</th><th>Feed</th><th>Actions</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="6">No projects configured</td></tr>`}</tbody>
+    </table>
+  `;
+
+  document.querySelectorAll("[data-client]").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.selectedClientId = button.dataset.client;
+      renderClientSelect();
+      fillClientForm(state.clients.find((client) => client.client_id === state.selectedClientId));
+    });
+  });
+}
+
+function renderJobsTable(targetId, jobs) {
+  const rows = jobs.map((job) => `
+    <tr>
+      <td>${job.id}</td>
+      <td>${escapeHtml(job.client_id)}</td>
+      <td><span class="pill">${escapeHtml(job.status)}</span></td>
+      <td>${job.run_id || ""}</td>
+      <td>${job.summary?.total_products ?? ""}</td>
+      <td>${escapeHtml(job.error_message || "")}</td>
+      <td>${escapeHtml(job.created_at || "")}</td>
+    </tr>
+  `).join("");
+
+  document.getElementById(targetId).innerHTML = `
+    <table>
+      <thead><tr><th>ID</th><th>Client</th><th>Status</th><th>Run</th><th>Total</th><th>Error</th><th>Created</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="7">No jobs yet</td></tr>`}</tbody>
     </table>
   `;
 }
@@ -181,10 +257,21 @@ async function openEditor(productId) {
   openView("editor");
 }
 
+async function saveClient(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const payload = Object.fromEntries(new FormData(form).entries());
+  await api("/clients", { method: "POST", body: JSON.stringify(payload) });
+  state.selectedClientId = payload.client_id;
+  showFlash("Project saved");
+  await loadClients({ stayOnView: true });
+}
+
 async function createProduct(event) {
   event.preventDefault();
   const form = event.currentTarget;
   const payload = {
+    client_id: state.selectedClientId,
     title: form.title.value,
     sku: form.sku.value,
     brand: form.brand.value,
@@ -263,11 +350,38 @@ async function deleteCurrentProduct() {
 }
 
 async function runPipeline() {
-  const result = await api("/pipeline/run", { method: "POST" });
-  showFlash(
-    `Pipeline finished: ${result.status}, generated ${result.generated_products}/${result.total_products}, publishable ${result.publishable_products}`
-  );
-  await loadDashboard();
+  await ensureClients();
+  const job = await api(`/pipeline/run${clientQuery()}`, { method: "POST" });
+  showFlash(`Pipeline job queued: #${job.id}`);
+  await loadJobs();
+  openView("jobs");
+}
+
+function fillClientForm(client) {
+  if (!client) return;
+  const form = document.getElementById("client-form");
+  form.client_id.value = client.client_id || "";
+  form.shop_name.value = client.shop_name || "";
+  form.company_name.value = client.company_name || "";
+  form.google_sheet_id.value = client.google_sheet_id || "";
+  form.sheet_name_import.value = client.sheet_name_import || "Import";
+  form.sheet_name_export.value = client.sheet_name_export || "Export";
+  form.github_repo.value = client.github_repo || "";
+  form.github_token.value = "";
+  form.default_currency.value = client.default_currency || "UAH";
+  form.feed_filename.value = client.feed_filename || "feed.xml";
+  form.import_source.value = client.import_source || "google_sheets";
+  form.import_path.value = client.import_path || "";
+}
+
+function selectClient(event) {
+  state.selectedClientId = event.target.value;
+  fillClientForm(state.clients.find((client) => client.client_id === state.selectedClientId));
+  loadDashboard();
+}
+
+function clientQuery() {
+  return state.selectedClientId ? `?client_id=${encodeURIComponent(state.selectedClientId)}` : "";
 }
 
 function openView(view) {
@@ -278,6 +392,11 @@ function openView(view) {
   document.getElementById("view-subtitle").textContent = subtitle;
 }
 
+function saveApiKey() {
+  localStorage.setItem("admin_api_key", document.getElementById("api-key").value);
+  showFlash("API key saved");
+}
+
 function showFlash(message) {
   const flash = document.getElementById("flash");
   flash.textContent = message;
@@ -286,8 +405,13 @@ function showFlash(message) {
 }
 
 async function api(path, options = {}) {
+  const apiKey = document.getElementById("api-key").value || localStorage.getItem("admin_api_key") || "dev-admin-key";
   const response = await fetch(path, {
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "X-API-Key": apiKey,
+      ...(options.headers || {}),
+    },
     ...options,
   });
   if (!response.ok) {
